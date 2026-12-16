@@ -65,6 +65,12 @@ export interface Insight {
   content: string;
   /** 시각 (ISO 8601) */
   createdAt: string;
+  /** 이 별의 세션 (꿈이 다음 잠에 이어 읽는 단위). 예전 기록에는 없을 수 있다 */
+  sessionId?: string;
+  /** 마지막으로 고쳐진 시각 */
+  updatedAt?: string;
+  /** 몇 번 고쳐졌나 (처음 0) */
+  revision?: number;
 }
 
 // --- Persona Scope & 3-Layer Persona Architecture ---
@@ -227,6 +233,8 @@ export interface ModelCall {
   outputTokens: number | null;
   ms: number;
   error: string | null;
+  /** 대화 때 프롬프트에 켜진 인격 노트 번호 (대화 요청만. 없으면 노트가 하나도 안 켜짐) */
+  usedNoteIds?: number[];
 }
 
 /** "내 AI"에서 고르는 관계 */
@@ -314,4 +322,6 @@ export interface Store {
   profiles?: Profile[];
   /** 메일 보낸 기록 (없으면 생략) */
   mails?: MailLog[];
+  /** 세션별로 꿈이 어디까지 읽었나 (읽은 노드 번호 중 가장 큰 것). 다음 잠은 이 뒤의 노드만 읽는다 */
+  dreamCursors?: Record<string, number>;
 }

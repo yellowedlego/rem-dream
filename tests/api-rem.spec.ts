@@ -314,7 +314,7 @@ test.describe("Stage 3 & 5: REM Sleep API (/api/rem/start, status, stop)", () =>
       }
     });
 
-    test("Side-by-side comparison: consolidate vs dream mode insights on same session", async ({ request }) => {
+    test("Stars carry over: the next sleep reads only new nodes plus existing stars, and updates stars in place", async ({ request }) => {
       const sessionId = makeSessionId("side-by-side");
 
       await request.post("/api/chat", {
@@ -324,34 +324,52 @@ test.describe("Stage 3 & 5: REM Sleep API (/api/rem/start, status, stop)", () =>
         data: { sessionId, message: "엄마가 끓여 준 된장찌개가 생각나는 저녁이야." },
       });
 
-      // 1. Run consolidate mode
+      // 1. consolidate: stars from the first two nodes
       const res1 = await request.post("/api/rem/start", {
         data: { sessionId, mode: "consolidate" },
       });
       expect(res1.status()).toBe(202);
       const run1 = await waitForRunCompletion(request, (await res1.json()).runId);
       expect(run1.status).toBe("done");
+      expect(run1.insightIds.length).toBeGreaterThan(0);
+      const firstNodeIds = [...run1.currentNodeIds];
 
-      // 2. Run dream mode
+      // 2. a new node after the first sleep
+      const chat3 = await request.post("/api/chat", {
+        data: { sessionId, message: "오늘은 친구랑 떡볶이를 먹었어." },
+      });
+      const newNodeId: number = (await chat3.json()).node.id;
+
+      // 3. dream: reads only the new node + existing stars
       const res2 = await request.post("/api/rem/start", {
         data: { sessionId, mode: "dream", temperature: 1.0 },
       });
       expect(res2.status()).toBe(202);
       const run2 = await waitForRunCompletion(request, (await res2.json()).runId);
       expect(run2.status).toBe("done");
+      expect(run2.currentNodeIds).toEqual([newNodeId]);
+      expect(run2.insightIds.length).toBeGreaterThan(0);
 
-      // Verify state holds insights with both modes
-      const stateRes = await request.get(`/api/state?sessionId=${sessionId}`);
-      const state = await stateRes.json();
+      // The dream prompts showed the existing stars and the new node, never the already-dreamed nodes
+      const calls = await (await request.get("/api/debug/calls")).json();
+      const dreamPrompts: string[] = calls
+        .filter((c: { runId: string | null; purpose: string }) => c.runId === run2.id && c.purpose === "rem-step")
+        .map((c: { prompt: string }) => c.prompt);
+      expect(dreamPrompts.length).toBeGreaterThan(0);
+      for (const p of dreamPrompts) {
+        expect(p).toContain(`노드="${newNodeId}"`);
+        expect(p).toContain("<지금까지의 별>");
+        for (const old of firstNodeIds) expect(p).not.toContain(`노드="${old}"`);
+      }
 
-      const consolidateInsights = state.insights.filter((i: Insight) => run1.insightIds.includes(i.id));
-      const dreamInsights = state.insights.filter((i: Insight) => run2.insightIds.includes(i.id));
-
-      expect(consolidateInsights.length).toBeGreaterThan(0);
-      expect(consolidateInsights.every((i: Insight) => i.mode === "consolidate")).toBe(true);
-
-      expect(dreamInsights.length).toBeGreaterThan(0);
-      expect(dreamInsights.every((i: Insight) => i.mode === "dream")).toBe(true);
+      // Stars from run 1 still exist (same ids); stars touched by the dream are marked mode "dream"
+      const state = await (await request.get(`/api/state?sessionId=${sessionId}`)).json();
+      for (const id of run1.insightIds) {
+        expect(state.insights.some((i: Insight) => i.id === id)).toBe(true);
+      }
+      const touched = state.insights.filter((i: Insight) => run2.insightIds.includes(i.id));
+      expect(touched.length).toBeGreaterThan(0);
+      expect(touched.every((i: Insight) => i.mode === "dream")).toBe(true);
     });
   });
 

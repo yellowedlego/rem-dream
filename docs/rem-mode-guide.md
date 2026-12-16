@@ -26,23 +26,45 @@
 
 ---
 
+> 화면의 잠들기는 꿈(`dream`) 하나다. `consolidate`(정리)는 예전 API 호환용으로만 남아 있고 화면에서는 고를 수 없다. `/api/rem/start`에 mode를 안 보내면 꿈이다.
+
 ## 2. 코드 구현 구조
+
+### 꿈이 읽는 것과 내는 것 (모든 모드 공통)
+
+- **읽는 것:** 지난 잠 이후 새로 생긴 노드(`ctx.nodes`, 최대 12개)와 지금까지의 별(`ctx.stars`). 이미 별이 된 옛 노드는 다시 읽지 않는다. 별이 지난 기억을 대신한다.
+- **함께 보는 것:** 지금 인격의 말투·태도(`ctx.attitude`), 새 노드와 이어진 이야기 의미(`ctx.meanings`).
+- **내는 것:** 꿈이 끝난 뒤의 별 목록 전체(`StarDraft[]`). 모델에게는 별 작업 목록(`update`·`new`·`merge`)만 JSON으로 받고, 반영·중복 제거·근거 검증·상한(10개)은 `src/lib/rem/stars.ts`의 `parseStarOps` + `applyStarOps`가 한다.
+- 저장(번호 유지·revision·커서 이동)과 제안 만들기(별 전체를 보고 말투·태도 파트 수정)는 runner가 한다. 모드는 신경 쓰지 않아도 된다.
+
+```
+노드 A1~A4 ──꿈──▶ 별 I1(A1,A3), I2(A2,A4)
+노드 A5, A6 + 별 I1, I2 ──꿈──▶ I1 고침(+A5), I3 새로(A6)   ← A1~A4는 안 읽음
+별 전체 ──▶ 말투·태도 수정 제안 ──사람 승인──▶ 시스템 프롬프트
+```
 
 새로운 모드를 추가할 때는 `src/lib/rem/modes/<모드이름>.ts` 파일을 생성하고 `RemMode` 인터페이스를 구현합니다.
 
 ```ts
 import type { RemContext, RemMode } from "../types";
-import type { Insight } from "../../types";
+import type { StarDraft } from "../stars";
+import { applyStarOps, formatStars, parseStarOps } from "../stars";
 
 export const creativeMode: RemMode = {
   id: "creative",
   label: "상상 (새로운 연결)",
   defaultTemperature: 1.0,
-  async run(ctx: RemContext): Promise<Insight[]> {
-    // 1. 노드 선택 및 ctx.markReading 호출
-    // 2. ctx.ask(prompt)를 통해 모델 호출 (updateStore 외부)
-    // 3. 통찰(Insight) 목록 반환
-    return [];
+  async run(ctx: RemContext): Promise<StarDraft[]> {
+    let stars = ctx.stars;
+    await ctx.setTotal?.(1);
+    await ctx.markReading(ctx.nodes.map((n) => n.id));
+    // 프롬프트에는 formatStars(stars)와 새 노드(노드="번호")를 <자료> 안에 넣는다
+    const res = await ctx.ask(/* prompt */ "", { systemInstruction: "...", purpose: "rem-step" });
+    stars = applyStarOps(stars, parseStarOps(res.text, ctx.nodes.map((n) => n.id)), {
+      validNodeIds: ctx.validNodeIds,
+      fallbackNodeIds: ctx.nodes.map((n) => n.id),
+    });
+    return stars;
   },
 };
 ```

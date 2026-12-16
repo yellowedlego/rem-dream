@@ -1,158 +1,49 @@
-import type { Insight, Meaning, MemoryNode } from "../../types.ts";
 import type { RemContext, RemMode } from "../types.ts";
-import { DREAM_SYSTEM_PROMPT, buildDreamPairPrompt } from "../../prompts/rem.ts";
+import type { StarDraft } from "../stars.ts";
+import { applyStarOps, formatStars, parseStarOps } from "../stars.ts";
+import { DREAM_SYSTEM_PROMPT, buildDreamBatchPrompt } from "../../prompts/rem.ts";
 
-const MAX_PAIRS = 3;
+/** 한 번의 꿈 장면에 펼쳐 놓는 새 노드 수 (많으면 장면을 나눈다) */
+export const DREAM_SCENE_NODES = 6;
 
-export function buildDreamMeaningPairPrompt(opts: {
-  a: Meaning;
-  b: Meaning;
-}): string {
-  return `<자료>
-<A 의미="${opts.a.title}">
-핵심: ${opts.a.essence}
-키워드: ${opts.a.keywords.join(", ")}
-</A>
-<B 의미="${opts.b.title}">
-핵심: ${opts.b.essence}
-키워드: ${opts.b.keywords.join(", ")}
-</B>
-</자료>`;
-}
-
+/**
+ * 꿈 (REM): 새 노드들을 한꺼번에 펼쳐 놓고, 지금 나(AI)의 태도와 지금까지의 별을 함께 보며
+ * 서로 연관된 노드끼리 묶어 별을 만든다. 예: A1~A4 → (A1, A3) → I1, (A2, A4) → I2.
+ * 다음 잠에 A5, A6이 오면 A1~A4는 보지 않고 I1, I2와 A5, A6만 보고 별을 고치거나 새로 만든다.
+ */
 export const dreamMode: RemMode = {
   id: "dream",
   label: "꿈꾸기",
   defaultTemperature: 1.2,
-  async run(ctx: RemContext): Promise<Insight[]> {
-    const accumulated: { content: string; sourceNodeIds: number[] }[] = [];
-    const meanings = ctx.meanings || [];
-    const nodes = ctx.nodes || [];
-
-    if (meanings.length >= 2) {
-      // Find cross-story pairs first, then same-story pairs
-      const pairs: [Meaning, Meaning][] = [];
-
-      // 1. Cross-story pairs
-      for (let i = 0; i < meanings.length; i++) {
-        for (let j = i + 1; j < meanings.length; j++) {
-          if (meanings[i].storyId !== meanings[j].storyId) {
-            pairs.push([meanings[i], meanings[j]]);
-            if (pairs.length >= MAX_PAIRS) break;
-          }
-        }
-        if (pairs.length >= MAX_PAIRS) break;
-      }
-
-      // 2. Same-story pairs to fill up to MAX_PAIRS if needed
-      if (pairs.length < MAX_PAIRS) {
-        for (let i = 0; i < meanings.length; i++) {
-          for (let j = i + 1; j < meanings.length; j++) {
-            if (meanings[i].storyId === meanings[j].storyId) {
-              const alreadyPaired = pairs.some(
-                ([a, b]) =>
-                  (a.id === meanings[i].id && b.id === meanings[j].id) ||
-                  (a.id === meanings[j].id && b.id === meanings[i].id)
-              );
-              if (!alreadyPaired) {
-                pairs.push([meanings[i], meanings[j]]);
-                if (pairs.length >= MAX_PAIRS) break;
-              }
-            }
-          }
-          if (pairs.length >= MAX_PAIRS) break;
-        }
-      }
-
-      await ctx.setTotal?.(pairs.length);
-
-      // Execute dream synthesis per pair
-      for (const [m1, m2] of pairs) {
-        if (ctx.shouldStop()) break;
-
-        // Emit star constellation line connection marker
-        await ctx.markMeaning([m1.id, m2.id]);
-
-        const prompt = buildDreamMeaningPairPrompt({ a: m1, b: m2 });
-        const res = await ctx.ask(prompt, {
-          temperature: ctx.temperature,
-          systemInstruction: DREAM_SYSTEM_PROMPT,
-          purpose: "rem-step",
-        });
-
-        if (!res || !res.text) continue;
-        const rawText = res.text.trim();
-        let content = rawText;
-        let strength = 0.8;
-
-        if (rawText.startsWith("{")) {
-          try {
-            const parsed = JSON.parse(rawText);
-            if (parsed.content && typeof parsed.content === "string") {
-              content = parsed.content.trim();
-            }
-            if (typeof parsed.strength === "number") {
-              strength = parsed.strength;
-            }
-          } catch {}
-        }
-
-        // Filter insights with strength < 0.3
-        if (strength >= 0.3) {
-          const combinedNodeIds = Array.from(new Set([...m1.nodeIds, ...m2.nodeIds]));
-          accumulated.push({
-            content,
-            sourceNodeIds: combinedNodeIds.length > 0 ? combinedNodeIds : [1, 2],
-          });
-        }
-      }
-    } else if (nodes.length >= 2) {
-      // Fallback to node pairing for legacy test compatibility
-      await ctx.setTotal?.(Math.min(Math.floor(nodes.length / 2), MAX_PAIRS));
-      for (let i = 0; i < nodes.length - 1; i += 2) {
-        if (ctx.shouldStop()) break;
-        const a = nodes[i];
-        const b = nodes[i + 1] || nodes[0];
-
-        await ctx.markReading([a.id, b.id]);
-        const prompt = buildDreamPairPrompt({ a, b });
-        const res = await ctx.ask(prompt, {
-          temperature: ctx.temperature,
-          systemInstruction: DREAM_SYSTEM_PROMPT,
-          purpose: "rem-step",
-        });
-
-        if (!res || !res.text) continue;
-        const rawText = res.text.trim();
-        let content = rawText;
-
-        if (rawText.startsWith("{")) {
-          try {
-            const json = JSON.parse(rawText);
-            if (json && typeof json.content === "string") {
-              content = json.content.trim();
-            }
-          } catch {}
-        }
-
-        accumulated.push({
-          content,
-          sourceNodeIds: [a.id, b.id],
-        });
-
-        if (accumulated.length >= MAX_PAIRS) break;
-      }
-    } else {
-      throw new Error("최소 2개 이상의 의미(또는 대화 기억)가 필요합니다.");
+  async run(ctx: RemContext): Promise<StarDraft[]> {
+    let stars = ctx.stars;
+    if (ctx.nodes.length === 0 && stars.length < 2) {
+      throw new Error("지난 잠 이후 새 기억이 없어요. 이야기를 조금 더 나눈 뒤 잠들어 주세요.");
     }
 
-    const now = new Date().toISOString();
-    return accumulated.map((item, index) => ({
-      id: index + 1,
-      mode: "dream",
-      sourceNodeIds: item.sourceNodeIds,
-      content: item.content,
-      createdAt: now,
-    }));
+    // 장면 나누기: 새 노드가 많으면 DREAM_SCENE_NODES개씩. 앞 장면에서 생긴 별을 다음 장면이 이어 본다
+    const scenes: (typeof ctx.nodes)[] = [];
+    for (let i = 0; i < ctx.nodes.length; i += DREAM_SCENE_NODES) scenes.push(ctx.nodes.slice(i, i + DREAM_SCENE_NODES));
+    if (scenes.length === 0) scenes.push([]); // 새 노드 없이 별끼리만 다시 비춰 보는 꿈
+
+    await ctx.setTotal?.(scenes.length);
+    for (const scene of scenes) {
+      if (ctx.shouldStop()) break;
+      const ids = scene.map((n) => n.id);
+      const meanings = ctx.meanings.filter((m) => m.nodeIds.some((id) => ids.includes(id)));
+      if (meanings.length > 0) await ctx.markMeaning(meanings.map((m) => m.id));
+      else await ctx.markReading(ids);
+
+      const res = await ctx.ask(
+        buildDreamBatchPrompt({ nodes: scene, stars: formatStars(stars), meanings, attitude: ctx.attitude }),
+        { temperature: ctx.temperature, systemInstruction: DREAM_SYSTEM_PROMPT, purpose: "rem-step" }
+      );
+      if (!res?.text) continue;
+      stars = applyStarOps(stars, parseStarOps(res.text, ids), {
+        validNodeIds: ctx.validNodeIds,
+        fallbackNodeIds: ids,
+      });
+    }
+    return stars;
   },
 };

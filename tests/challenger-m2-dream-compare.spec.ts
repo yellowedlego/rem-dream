@@ -73,7 +73,7 @@ test.describe("Challenger M2-2: REM-Compare, Mode 2 Dream, & Concurrency Stress"
       expect(data.error).toBeDefined();
     });
 
-    test("Dream mode with 1 meaning and 1 node MUST return HTTP 422", async ({ request }) => {
+    test("Dream mode with a single new node still dreams (one sleep button, no 2-item minimum)", async ({ request }) => {
       const sessionId = `one-meaning-one-node-${Date.now()}`;
 
       // Create 1 chat node
@@ -100,9 +100,7 @@ test.describe("Challenger M2-2: REM-Compare, Mode 2 Dream, & Concurrency Stress"
       const res = await request.post("/api/rem/start", {
         data: { sessionId, mode: "dream" },
       });
-      expect(res.status()).toBe(422);
-      const data = await res.json();
-      expect(data.error).toContain("최소 2개 이상의 의미");
+      expect(res.status()).toBe(202);
     });
 
     test("Dream mode with 0 meanings and 2 chat nodes falls back gracefully without crashing", async ({ request }) => {

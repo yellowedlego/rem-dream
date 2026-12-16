@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { readStore, updateStore } from "@/lib/store";
 import { getMode } from "@/lib/rem/registry";
 import { startRemRun } from "@/lib/rem/runner";
+import { dreamCursor, newNodesSince, sessionStars } from "@/lib/rem/session-stars";
 import type { RemModeId, RemRun } from "@/lib/types";
 
 export async function POST(req: Request) {
@@ -12,7 +13,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const { sessionId, mode, temperature } = body;
+  const { sessionId, temperature } = body;
+  // 잠들기는 꿈 하나다. mode를 안 보내면 꿈. ("consolidate"는 예전 호환용으로만 남아 있다)
+  const mode = body.mode ?? "dream";
 
   if (!sessionId || typeof sessionId !== "string" || !sessionId.trim()) {
     return NextResponse.json({ error: "sessionId is required" }, { status: 400 });
@@ -57,14 +60,13 @@ export async function POST(req: Request) {
     );
   }
 
-  // Precondition for Mode 2 Dream: At least 2 meanings or 2 nodes
+  // 꿈은 꿀 거리가 있어야 한다: 지난 잠 이후 새 노드가 하나라도 있거나, 다시 비춰 볼 별이 둘 이상
   if (mode === "dream") {
-    const sessionMeanings = (store.meanings || []).filter(
-      (m) => m.sessionId === trimmedSessionId
-    );
-    if (sessionMeanings.length < 2 && sessionNodes.length < 2) {
+    const stars = sessionStars(store, trimmedSessionId);
+    const fresh = newNodesSince(store, trimmedSessionId, dreamCursor(store, trimmedSessionId, stars));
+    if (fresh.length === 0 && stars.length < 2) {
       return NextResponse.json(
-        { error: "최소 2개 이상의 의미(또는 대화 기억)가 필요합니다." },
+        { error: "지난 잠 이후 새 기억이 없어요. 이야기를 조금 더 나눈 뒤 잠들어 주세요." },
         { status: 422 }
       );
     }

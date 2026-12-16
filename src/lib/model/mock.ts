@@ -96,31 +96,31 @@ export async function generateMockResponse(opts: MockModelOptions): Promise<Mock
       text = "질문해 주셔서 감사합니다. 더 알려 주시면 도와드릴게요.";
     }
   } else if (opts.purpose === "rem-step") {
-    // Generate deterministic insight strings
-    if (prompt.includes("dream") || prompt.includes("짝") || prompt.includes("의미") || (opts.temperature && opts.temperature >= 1.0)) {
-      if (prompt.includes("음식") || prompt.includes("떡볶이") || prompt.includes("급식") || prompt.includes("김치찌개")) {
-        text = JSON.stringify({
-          content: "음식 이야기를 할 때마다 하루의 기분이 눈에 띄게 밝아지며 활력을 얻는다.",
-          strength: 0.88,
-          sourceNodeIds: [1, 2],
-        });
-      } else {
-        text = JSON.stringify({
-          content: "일상의 소소한 순간들 속에서 예상치 못한 긍정적인 반전을 이끌어낸다.",
-          strength: 0.85,
-          sourceNodeIds: [1, 2],
-        });
-      }
+    // 별 작업 목록(JSON)을 결정적으로 만든다. 새 기억 번호는 노드="N", 지금까지의 별은 [#N]에서 읽는다
+    const nodeIds = Array.from(prompt.matchAll(/노드="(\d+)"/g)).map((m) => Number(m[1]));
+    const starKeys = Array.from(prompt.matchAll(/\[(#\d+)\]/g)).map((m) => m[1]);
+    const isDream = sysPrompt.includes("꿈을 꾸고") || (opts.temperature !== undefined && opts.temperature >= 1.0);
+    let content: string;
+    if (isDream) {
+      content =
+        prompt.includes("음식") || prompt.includes("떡볶이") || prompt.includes("급식") || prompt.includes("김치찌개")
+          ? "음식 이야기를 할 때마다 하루의 기분이 눈에 띄게 밝아지며 활력을 얻는다."
+          : "일상의 소소한 순간들 속에서 예상치 못한 긍정적인 반전을 이끌어낸다.";
+    } else if (prompt.includes("시험") || prompt.includes("급") || prompt.includes("피구") || prompt.includes("과제")) {
+      content = "급한 일이 생기면 먼저 범위를 묻고 작게 나누려 한다.";
+    } else if (prompt.includes("친구") || prompt.includes("다툰") || prompt.includes("연락") || prompt.includes("말다툼")) {
+      content = "친구와의 일은 처음엔 짧게 말하지만 계속 신경 쓴다.";
     } else {
-      // Consolidate mode
-      if (prompt.includes("시험") || prompt.includes("급") || prompt.includes("피구") || prompt.includes("과제")) {
-        text = "급한 일이 생기면 먼저 범위를 묻고 작게 나누려 한다.";
-      } else if (prompt.includes("친구") || prompt.includes("다툰") || prompt.includes("연락") || prompt.includes("말다툼")) {
-        text = "친구와의 일은 처음엔 짧게 말하지만 계속 신경 쓴다.";
-      } else {
-        text = "하루 동안 마주친 도전들을 되돌아보며 스스로 대처 방식을 정립해 간다.";
-      }
+      content = "하루 동안 마주친 도전들을 되돌아보며 스스로 대처 방식을 정립해 간다.";
     }
+    const stars: Record<string, unknown>[] = [];
+    if (isDream && starKeys.length > 0) {
+      // 꿈은 지금까지의 별과 이어 본다: 첫 별에 새 기억을 덧붙인다
+      stars.push({ op: "update", key: starKeys[0], content, nodeIds });
+    } else {
+      stars.push({ op: "new", content, nodeIds });
+    }
+    text = JSON.stringify({ stars });
   } else if (opts.purpose === "rem-proposal") {
     // Extract available session node IDs from prompt if present
     const nodeMatch = prompt.match(/<사용 가능한 기억 노드 번호>([\s\S]*?)<\/사용 가능한 기억 노드 번호>/);

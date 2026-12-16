@@ -4,6 +4,9 @@ import { resolvePersona, sessionScope } from "@/lib/persona";
 import { callModel, ModelCallError, type ChatTurn } from "@/lib/model/client";
 import { buildChatSystemPrompt } from "@/lib/prompts/safety";
 import { assemblePersonaPrompt } from "@/lib/persona/assemble";
+import { withConversationFlow } from "@/lib/prompts/flow";
+import { withStars } from "@/lib/prompts/stars";
+import { sessionStars } from "@/lib/rem/session-stars";
 import { assembleSchoolPrompt } from "@/lib/school/chat";
 import { PHOTO_ONLY_TEXT, checkImages } from "@/lib/images";
 import { deleteImages, saveImages } from "@/lib/uploads";
@@ -83,11 +86,13 @@ export async function POST(req: Request) {
     .map((n) => n.user);
 
   let systemInstruction: string;
+  let usedNoteIds: number[];
   let chatPurpose: "chat" | "school-chat" = "chat";
 
   if (isSchoolMode) {
     const schoolRes = await assembleSchoolPrompt(hasText ? message : "", recentUserMessages);
     systemInstruction = schoolRes.systemPrompt;
+    usedNoteIds = schoolRes.usedNoteIds;
     chatPurpose = "school-chat";
   } else {
     const activePersona = resolvePersona(store, sessionScope(sessionId));
@@ -96,8 +101,18 @@ export async function POST(req: Request) {
       recentUserMessages,
       currentMessage: hasText ? message : "",
     });
-    systemInstruction = assembled.systemPrompt;
+    // 꿈에서 쌓인 별(I1, I2…)도 직접 참고하게: 승인된 노트와 별개로, 꿈이 끝나자마자 반영된다
+    systemInstruction = withStars(assembled.systemPrompt, sessionStars(store, sessionId));
+    usedNoteIds = assembled.usedNoteIds;
   }
+
+  // 6-1. 대화 흐름: 맞장구로 끝내지 않고, 한 이야기가 길어지면 다른 일도 물어보게 (인격과 별개 층)
+  const flowTurns = store.nodes
+    .filter((n) => n.sessionId === sessionId)
+    .sort((a, b) => a.order - b.order)
+    .slice(-HISTORY_NODES)
+    .map((n) => ({ user: n.user, ai: n.ai }));
+  systemInstruction = withConversationFlow(systemInstruction, flowTurns, hasText ? message : "");
 
   // 7. 같은 세션의 최근 대화를 기록으로 넣어 앞의 이야기를 기억하게 한다
   const history: ChatTurn[] = store.nodes
@@ -120,6 +135,7 @@ export async function POST(req: Request) {
       history,
       temperature: 0.8,
       purpose: chatPurpose,
+      usedNoteIds,
       ...(typeof body.model === "string" && body.model.trim() ? { model: body.model.trim() } : {}),
     });
     modelResponseText = modelRes.text;

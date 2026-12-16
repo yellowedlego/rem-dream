@@ -1,0 +1,76 @@
+.mark {
+  flex: none;
+  overflow: visible;
+}
+.mark g,
+.mark circle {
+  transform-box: view-box;
+  transform-origin: 0 0; /* view-box 기준이라 (0,0) = 별 가운데 */
+}
+
+.halo {
+  fill: rgb(239 223 166 / 0.1);
+}
+.spikes path {
+  fill: #fff7d6;
+  filter: drop-shadow(0 0 6px rgb(239 223 166 / 0.9));
+}
+.spikesSmall path {
+  fill: rgb(255 247 214 / 0.7);
+}
+.core {
+  fill: #fff;
+}
+.spark {
+  fill: #fff7d6;
+  opacity: 0;
+}
+
+/* 답을 만드는 중 */
+.mark[data-thinking] .spikes {
+  animation: spin 7s linear infinite;
+}
+.mark[data-thinking] .spikesSmall {
+  animation: spin 4.5s linear infinite reverse;
+}
+.mark[data-thinking] .halo {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+.mark[data-thinking] .core {
+  animation: glow 1.6s ease-in-out infinite;
+}
+.mark[data-thinking] .orbit {
+  animation: spin 2.4s linear infinite;
+}
+.mark[data-thinking] .spark {
+  opacity: 0.9;
+  filter: drop-shadow(0 0 3px rgb(255 247 214 / 1));
+}
+
+@keyframes spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes breathe {
+  50% {
+    scale: 1.35;
+    fill: rgb(239 223 166 / 0.2);
+  }
+}
+@keyframes glow {
+  50% {
+    scale: 1.3;
+    filter: drop-shadow(0 0 6px #fff);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark[data-thinking] .spikes,
+  .mark[data-thinking] .spikesSmall,
+  .mark[data-thinking] .halo,
+  .mark[data-thinking] .core,
+  .mark[data-thinking] .orbit {
+    animation: none;
+  }
+}

@@ -9,10 +9,24 @@ import { api, type ChatMode, type Comparison, type PersonaProposal, type RemRun,
 import styles from "./SleepPanel.module.css";
 
 const POLL_MS = 500;
-const MODES = [
-  { id: "consolidate", label: "정리", hint: "깊은 잠 · 기억을 하나씩 다시 읽고 정리해요" },
-  { id: "dream", label: "꿈", hint: "REM · 별 두 개를 짝지어 뜻밖의 연결을 찾아요" },
-] as const;
+/** 이미 본 전후 비교 번호들: 새로 고치거나 대화를 바꿔도 같은 비교가 다시 올라오지 않게 */
+const SEEN_KEY = "rem.seenComparisons";
+const readSeen = (): Set<number> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]") as number[]);
+  } catch {
+    return new Set();
+  }
+};
+const markSeen = (id: number) => {
+  try {
+    const seen = readSeen();
+    seen.add(id);
+    localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-200)));
+  } catch {
+    /* 저장소를 못 쓰면 이 화면에서만 */
+  }
+};
 const AXIS: Record<string, [string, string]> = {
   warmth: ["차분하게", "다정하게"],
   empathy: ["밝게", "공감하며"],
@@ -48,11 +62,12 @@ export default function SleepPanel({
 }) {
   const [state, setState] = useState<SleepState | null>(null);
   const [run, setRun] = useState<RemRun | null>(null);
-  const [menu, setMenu] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [dismissed, setDismissed] = useState<Set<number>>(new Set());
+  // 이 화면을 열 때(또는 대화를 바꿀 때) 이미 본 비교들. 지금 보고 있는 비교는 닫기 전까지 그대로 둔다
+  const [seenBefore, setSeenBefore] = useState<Set<number> | null>(null);
 
   const load = useCallback(async () => {
     if (!sessionId) return;
@@ -75,6 +90,7 @@ export default function SleepPanel({
       setRun(null);
       setDismissed(new Set());
       setError(null);
+      setSeenBefore(readSeen());
     });
   }, [sessionId]);
 
@@ -126,18 +142,27 @@ export default function SleepPanel({
   const waitingAfter = !!comparison && !comparison.after && !!state?.proposals.find(
     (p) => p.runId === comparison.runId && p.status !== "pending" && p.items?.some((i) => i.status === "approved"),
   );
+  // 전후 비교는 한 번만: 이미 본 것은 다시 올리지 않는다
+  const showCompare =
+    !!comparison && !!seenBefore && !seenBefore.has(comparison.id) && !dismissed.has(-comparison.id) && (!!comparison.after || waitingAfter);
+  const compareDone = showCompare && !!comparison?.after;
+  const compareId = comparison?.id;
+  useEffect(() => {
+    if (compareDone && compareId != null) markSeen(compareId);
+  }, [compareDone, compareId]);
+
   useEffect(() => {
     if (!waitingAfter) return;
     const id = window.setTimeout(() => void load(), 1200);
     return () => clearTimeout(id);
   }, [waitingAfter, load, state]);
 
-  const sleep = async (mode: string) => {
+  // 잠들기 = 꿈: 지난 잠 이후의 새 기억과 지금까지의 별을 펼쳐 놓고 별을 고치거나 새로 만든다
+  const sleep = async () => {
     if (!sessionId) return;
-    setMenu(false);
     setError(null);
     try {
-      const { runId: id } = await api.remStart(sessionId, mode);
+      const { runId: id } = await api.remStart(sessionId, "dream");
       setRun(await api.remStatus(id));
     } catch (e) {
       setError((e as Error).message);
@@ -182,7 +207,6 @@ export default function SleepPanel({
   const pairing = run?.currentMeaningIds?.length
     ? state?.meanings.filter((m) => run.currentMeaningIds!.includes(m.id))
     : undefined;
-  const modeLabel = MODES.find((m) => m.id === run?.mode)?.label ?? run?.mode;
 
   return (
     <div className={styles.root} data-sleeping={sleeping ? "" : undefined}>
@@ -191,7 +215,7 @@ export default function SleepPanel({
         <section className={styles.sheet} aria-live="polite" aria-label="잠자는 중">
           <header className={styles.sleepHead}>
             <span className={styles.moon} aria-hidden="true" />
-            <b>자는 중 · {modeLabel}</b>
+            <b>꿈꾸는 중</b>
             {run.source === "replay" && <span className={styles.tag}>인터넷이 안 돼서 예시로 보여 줘요</span>}
             <button type="button" className={styles.ghost} onClick={() => void api.remStop(run.id).catch(() => {})}>
               깨우기
@@ -269,7 +293,7 @@ export default function SleepPanel({
       )}
 
       {/* 적용한 뒤: 같은 질문, 잠들기 전·후 */}
-      {!sleeping && !proposal && comparison && (comparison.after || waitingAfter) && !dismissed.has(-comparison.id) && (
+      {!sleeping && !proposal && comparison && showCompare && (
         <section className={styles.sheet} aria-label="잠들기 전후 비교">
           <header className={styles.cardHead}>
             <h2>같은 질문, 잠들기 전과 후</h2>
@@ -320,24 +344,18 @@ export default function SleepPanel({
           <button
             type="button"
             className={styles.sleep}
-            aria-haspopup="menu"
-            aria-expanded={menu}
             disabled={!sessionId || sleeping || nodeCount === 0 || mode === "school"}
-            title={mode === "school" ? "학교 AI는 운영자가 재워요" : nodeCount === 0 ? "먼저 이야기를 나눠 주세요" : "잠들기"}
-            onClick={() => setMenu((m) => !m)}
+            title={
+              mode === "school"
+                ? "학교 AI는 운영자가 재워요"
+                : nodeCount === 0
+                  ? "먼저 이야기를 나눠 주세요"
+                  : "잠들어 꿈꾸기 · 새로 나눈 이야기와 지금까지의 별을 펼쳐 놓고, 이어진 것끼리 묶어 별을 고치거나 새로 만들어요"
+            }
+            onClick={() => void sleep()}
           >
-            {sleeping ? "자는 중…" : "잠들기"}
+            {sleeping ? "꿈꾸는 중…" : "잠들기"}
           </button>
-          {menu && (
-            <div className={styles.menu} role="menu">
-              {MODES.map((m) => (
-                <button key={m.id} type="button" role="menuitem" onClick={() => void sleep(m.id)}>
-                  <b>{m.label}</b>
-                  <small>{m.hint}</small>
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       </div>
       {error && (

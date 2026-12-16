@@ -101,6 +101,19 @@ export async function addDemo(
       createdAt: now,
     }));
     store.meanings.push(...made);
+    // 예시도 꿈을 꾼 뒤처럼 별(통찰)을 함께 띄운다: 전시 별자리는 별을 그린다
+    let starId = store.insights.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    store.insights.push(
+      ...made.map((m) => ({
+        id: starId++,
+        mode: "dream" as const,
+        sourceNodeIds: m.nodeIds,
+        content: m.essence,
+        createdAt: now,
+        sessionId,
+        revision: 0,
+      })),
+    );
     if (opts.toSchoolPool) pushToSchoolPoolSync(store, made, `demo_${sessionId.slice(0, 6)}`);
     return { nodes: created.length, meanings: made.length };
   });

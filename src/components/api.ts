@@ -153,9 +153,10 @@ export const api = {
     };
   },
   /** 별자리 화면: 모든 노드와 의미 (원문 없이) */
+  /** 전시 별자리: 기억 노드와 별(꿈에서 생긴 통찰 I1, I2…) */
   sky: async () => {
     const s = await call<ServerState>("/state");
-    return { nodes: s.nodes, meanings: s.meanings };
+    return { nodes: s.nodes, insights: s.insights };
   },
   /** 예시 기억 채우기 (모델 없이) */
   demo: (sessionId: string) =>

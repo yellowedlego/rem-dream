@@ -2,13 +2,6 @@ import { test, expect, type Page } from "@playwright/test";
 
 // 하늘 연출: 비교 화면 위 천구(유성우 → 벽 선 → 점 A 빛), 의미성 별자리(북극성 공전·모이는 연출), 전시 화면 전환
 
-async function seedStory(page: Page, session: string) {
-  const res = await page.request.post("/api/story", {
-    data: { sessionId: session, text: "오늘 시험을 봤다. 떡볶이를 먹었다.\n\n동아리 전시를 준비했다. 밤늦게까지 화면을 만들었다." },
-  });
-  expect(res.status()).toBe(200);
-}
-
 test.describe("비교 화면 천구", () => {
   test("보내면 유성이 날고, 두 답변 칸 벽에서 천구까지 선이 올라가 점 A에서 빛이 번지고, 찾은 위키 별이 번쩍인다", async ({ page }) => {
     const session = `sky-cmp-${Date.now()}`;
@@ -50,40 +43,55 @@ test.describe("비교 화면 천구", () => {
   });
 });
 
-test.describe("의미성 별자리", () => {
-  test("/sky: 의미 수만큼 별이 돌고, 숫자판이 노드·의미·관람객을 센다", async ({ page }) => {
-    await seedStory(page, `sky-a-${Date.now()}`);
+// 별자리의 별 = 꿈에서 생긴 통찰(I1, I2…). 예시 기억은 꿈을 꾼 뒤처럼 별을 함께 넣는다
+async function seedStars(page: Page, session: string) {
+  const res = await page.request.post("/api/demo", { data: { sessionId: session } });
+  expect(res.status()).toBe(200);
+}
+
+test.describe("별자리", () => {
+  test("/sky: 별(통찰) 수만큼 별이 돌고, 숫자판이 노드·별·관람객을 센다", async ({ page }) => {
+    await seedStars(page, `sky-a-${Date.now()}`);
     const state = await (await page.request.get("/api/state")).json();
     await page.goto("/sky");
-    await expect(page.locator("[data-meaning]")).toHaveCount(state.meanings.length);
+    await expect(page.locator("[data-star]")).toHaveCount(state.insights.length);
     const hud = page.locator("dl");
     await expect(hud).toContainText(String(state.nodes.length));
-    await expect(hud).toContainText(String(state.meanings.length));
+    await expect(hud).toContainText(String(state.insights.length));
 
     // 별이 실제로 움직인다 (공전)
-    const star = page.locator("[data-meaning]").first();
+    const star = page.locator("[data-star]").first();
     const a = await star.getAttribute("transform");
     await page.waitForTimeout(700);
     expect(await star.getAttribute("transform")).not.toBe(a);
   });
 
-  test("새 의미가 생기면 다시 세서 별이 하나 더 뜬다", async ({ page }) => {
-    await seedStory(page, `sky-b-${Date.now()}`);
+  test("꿈에서 새 별이 생기면 예시 없이도 다시 세서 별이 뜬다", async ({ page }) => {
+    await seedStars(page, `sky-b-${Date.now()}`);
     const state = await (await page.request.get("/api/state")).json();
     await page.goto("/sky");
-    await expect(page.locator("[data-meaning]")).toHaveCount(state.meanings.length);
-    const before = state.meanings.length;
-    await seedStory(page, `sky-c-${Date.now()}`);
-    await expect(page.locator("[data-meaning]")).toHaveCount(before + 1, { timeout: 8000 });
-    await expect(page.locator("[data-meaning][data-born]")).toHaveCount(1);
+    await expect(page.locator("[data-star]")).toHaveCount(state.insights.length);
+    const before = state.insights.length;
+
+    // 대화하고 잠들면 꿈이 별을 만든다
+    const session = `sky-c-${Date.now()}`;
+    await page.request.post("/api/chat", { data: { sessionId: session, message: "오늘 동아리 전시를 준비했어" } });
+    const start = await page.request.post("/api/rem/start", { data: { sessionId: session } });
+    expect(start.status()).toBe(202);
+    await expect
+      .poll(async () => (await (await page.request.get("/api/state")).json()).insights.length, { timeout: 8000 })
+      .toBeGreaterThan(before);
+
+    await expect.poll(() => page.locator("[data-star]").count(), { timeout: 8000 }).toBeGreaterThan(before);
+    await expect(page.locator("[data-star][data-born]").first()).toBeAttached();
   });
 
   test("북극성을 누르면: 기운 원에 모여 → 한 줄 → 빨려 들고 → 최근 대화가 말풍선으로", async ({ page }) => {
     const session = `sky-d-${Date.now()}`;
+    await seedStars(page, session);
     await page.request.post("/api/chat", { data: { sessionId: session, message: "북극성에게 들려줄 최근 대화" } });
-    await seedStory(page, session);
     await page.goto("/sky");
-    await expect(page.locator("[data-meaning]").first()).toBeAttached();
+    await expect(page.locator("[data-star]").first()).toBeAttached();
     await page.getByRole("button", { name: /북극성/ }).click();
 
     const ring = page.locator("ellipse[class*=tiltRing]");
@@ -110,18 +118,18 @@ test.describe("전시 화면 전환", () => {
 });
 
 test.describe("예시 기억", () => {
-  test("의미가 하나도 없으면 북극성을 눌러도 말풍선이 뜨지 않고, '예시 별 채우기'로 별이 뜬다", async ({ page }) => {
+  test("별이 하나도 없으면 북극성을 눌러도 말풍선이 뜨지 않고, '예시 별 채우기'로 별이 뜬다", async ({ page }) => {
     await page.request.post("/api/debug/reset-all");
     await page.request.post("/api/admin/prune", { data: { olderThanHours: 0 } });
     await page.goto("/sky");
-    await expect(page.getByText("아직 의미가 없어요")).toBeVisible();
+    await expect(page.getByText("아직 별이 없어요")).toBeVisible();
     await page.getByRole("button", { name: /북극성/ }).click();
     await page.waitForTimeout(1500);
     await expect(page.locator('[class*="talk"]')).toHaveCount(0);
 
     await page.getByRole("button", { name: "예시 별 채우기" }).click();
-    await expect.poll(() => page.locator("[data-meaning]").count(), { timeout: 5000 }).toBeGreaterThanOrEqual(6);
-    await expect(page.getByText("아직 의미가 없어요")).toHaveCount(0);
+    await expect.poll(() => page.locator("[data-star]").count(), { timeout: 5000 }).toBeGreaterThanOrEqual(6);
+    await expect(page.getByText("아직 별이 없어요")).toHaveCount(0);
   });
 
   test("/me에서 기록이 없을 때 '예시 기억 넣기'로 내 AI를 바로 만들 수 있다", async ({ page }) => {

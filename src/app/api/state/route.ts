@@ -36,6 +36,7 @@ export async function GET(req: Request) {
 
     insights = (store.insights || []).filter(
       (i) =>
+        i.sessionId === sessionId ||
         sessionRunInsightIds.has(i.id) ||
         i.sourceNodeIds.some((id) => sessionNodeIds.has(id))
     );
