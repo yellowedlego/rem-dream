@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { readStore, updateStore } from "@/lib/store";
 import { getMode } from "@/lib/rem/registry";
 import { startRemRun } from "@/lib/rem/runner";
+import { dreamCursor, newNodesSince, sessionStars } from "@/lib/rem/session-stars";
 import type { RemModeId, RemRun } from "@/lib/types";
 
 export async function POST(req: Request) {
@@ -57,12 +58,11 @@ export async function POST(req: Request) {
     );
   }
 
-  // Precondition for Mode 2 Dream: At least 2 meanings or 2 nodes
+  // 꿈(모드 2)은 펼쳐 놓을 것이 둘 이상 있어야 한다: 지난 잠 이후 새 노드 + 지금까지의 별
   if (mode === "dream") {
-    const sessionMeanings = (store.meanings || []).filter(
-      (m) => m.sessionId === trimmedSessionId
-    );
-    if (sessionMeanings.length < 2 && sessionNodes.length < 2) {
+    const stars = sessionStars(store, trimmedSessionId);
+    const fresh = newNodesSince(store, trimmedSessionId, dreamCursor(store, trimmedSessionId, stars));
+    if (fresh.length + stars.length < 2) {
       return NextResponse.json(
         { error: "최소 2개 이상의 의미(또는 대화 기억)가 필요합니다." },
         { status: 422 }

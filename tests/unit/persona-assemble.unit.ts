@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildChatSystemPrompt, SAFETY_RULES } from "../../src/lib/prompts/safety.ts";
-import { assemblePersonaPrompt, selectPersonaNotes } from "../../src/lib/persona/assemble.ts";
+import { assemblePersonaPrompt, identityOf, selectPersonaNotes } from "../../src/lib/persona/assemble.ts";
 import { formatStyleLines, getStyleSentence } from "../../src/lib/persona/style-lines.ts";
 import type { PersonaNote, PersonaVersion } from "../../src/lib/types.ts";
 
@@ -152,4 +152,34 @@ test("assemblePersonaPrompt includes [참고사항] when notes are present", () 
   assert.ok(assembled.systemPrompt.includes("[인격]\n정체성"));
   assert.ok(assembled.systemPrompt.includes("[참고사항]\n- 지친 하루를 이야기할 때는"));
   assert.deepEqual(assembled.usedNoteIds, [10]);
+});
+
+test("identityOf: 깨끗한 정체성 본문은 그대로 돌려준다", () => {
+  const body = "너는 관람객의 하루 이야기를 들어 주는 친절한 대화 상대야.\n상대가 급해 보이면 먼저 할 일을 작게 나눠 준다.";
+  assert.equal(identityOf(body), body);
+});
+
+test("identityOf: 예전 승인이 저장한 조립본에서 [인격] 본문만 꺼낸다 (거절 노트·말투가 섞이지 않게)", () => {
+  const body = "너는 관람객의 하루 이야기를 들어 주는 친절한 대화 상대야.\n상대가 급해 보이면 먼저 할 일을 작게 나눠 준다.";
+  const polluted = `${SAFETY_RULES}\n\n[인격]\n${body}\n\n[말투]\n다정하게 답해.\n\n[참고사항]\n- 거절된 노트예요.`;
+  assert.equal(identityOf(polluted), body);
+});
+
+test("조립본이 systemPrompt로 저장된 인격도 고정 규칙·참고사항이 한 번씩만 붙는다", () => {
+  const body = "정체성";
+  const polluted = `${SAFETY_RULES}\n\n[인격]\n${body}\n\n[참고사항]\n- 거절된 노트예요.`;
+  const persona: PersonaVersion = {
+    version: 3,
+    systemPrompt: polluted,
+    sourceInsightIds: [],
+    approvedAt: new Date().toISOString(),
+    parentVersion: 2,
+    style: { warmth: 0.6, empathy: 0.5, brevity: 0.5, curiosity: 0.5 },
+    notes: [],
+  };
+  const out = assemblePersonaPrompt({ persona }).systemPrompt;
+  assert.equal(out.split("[고정 규칙").length - 1, 1);
+  assert.equal(out.split("[인격]").length - 1, 1);
+  assert.equal(out.split("[말투]").length - 1, 1);
+  assert.ok(!out.includes("거절된 노트"));
 });

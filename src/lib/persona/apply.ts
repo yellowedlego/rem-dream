@@ -1,5 +1,5 @@
 import { updateComparisonAfter } from "../rem/compare.ts";
-import { assemblePersonaPrompt } from "./assemble.ts";
+import { assemblePersonaPrompt, identityOf } from "./assemble.ts";
 import { updateStore } from "../store.ts";
 import type {
   PersonaChangeItem,
@@ -36,6 +36,19 @@ function resolveScope(store: Store, proposal: PersonaProposal, explicit?: Person
   if (run?.scope) return run.scope;
   if (run?.sessionId) return `session:${run.sessionId}`;
   return undefined;
+}
+
+/**
+ * 새 버전의 기본 정체성(① 고정층). 항목(items)이 있는 제안은 정체성을 바꾸지 않는다:
+ * 승인한 항목은 style·notes에만 들어가고, 대화 때 assemblePersonaPrompt가 그것만 붙인다.
+ * (proposedPrompt는 모든 항목을 미리 적용한 미리보기라 거절한 항목도 담고 있으므로 쓰지 않는다.)
+ * 항목이 없는 예전(M1) 제안만 proposedPrompt를 새 본문으로 쓴다.
+ */
+function nextIdentity(proposal: PersonaProposal, basePersona: PersonaVersion): string {
+  if (Array.isArray(proposal.items) && proposal.items.length > 0) {
+    return identityOf(basePersona.systemPrompt);
+  }
+  return proposal.proposedPrompt || identityOf(basePersona.systemPrompt);
 }
 
 /** 그 스코프가 지금 쓰는 인격. 스코프에 버전이 없으면 기본 인격(store.activePersona) */
@@ -195,7 +208,7 @@ export async function approveProposalItem(
     const isSchool = scope === "school";
     item.status = "approved";
 
-    const { style, notes, newSystemPrompt } = applyChangesToPersona(
+    const { style, notes } = applyChangesToPersona(
       basePersona,
       [item],
       nextVersion,
@@ -205,7 +218,7 @@ export async function approveProposalItem(
     const now = new Date().toISOString();
     const newPersona: PersonaVersion = {
       version: nextVersion,
-      systemPrompt: proposal.proposedPrompt || newSystemPrompt,
+      systemPrompt: nextIdentity(proposal, basePersona),
       sourceInsightIds: Array.isArray(item.sourceInsightIds) ? [...item.sourceInsightIds] : [],
       sourceMeaningIds: Array.isArray(item.sourceMeaningIds) ? [...item.sourceMeaningIds] : [],
       approvedAt: now,
@@ -374,7 +387,7 @@ export async function decideProposal(
         };
 
       const isSchool = scope === "school";
-      const { style, notes, newSystemPrompt } = applyChangesToPersona(
+      const { style, notes } = applyChangesToPersona(
         basePersona,
         approvedItems,
         nextVersion,
@@ -390,7 +403,7 @@ export async function decideProposal(
 
       const newPersona: PersonaVersion = {
         version: nextVersion,
-        systemPrompt: proposal.proposedPrompt || newSystemPrompt,
+        systemPrompt: nextIdentity(proposal, basePersona),
         sourceInsightIds: allInsightIds.length > 0 ? allInsightIds : proposal.sourceInsightIds || [],
         sourceMeaningIds: allMeaningIds,
         approvedAt: now,
@@ -479,8 +492,6 @@ export async function approveProposal(
     const isSchool = scope === "school";
     let newStyle = basePersona.style;
     let newNotes = basePersona.notes;
-    let newSystemPrompt = proposal.proposedPrompt || basePersona.systemPrompt;
-
     if (Array.isArray(proposal.items) && proposal.items.length > 0) {
       const pendingItems = proposal.items.filter((i) => i.status === "pending");
       for (const item of pendingItems) {
@@ -495,9 +506,6 @@ export async function approveProposal(
       );
       newStyle = applied.style;
       newNotes = applied.notes;
-      if (!proposal.proposedPrompt) {
-        newSystemPrompt = applied.newSystemPrompt;
-      }
     }
 
     // Set proposal status to 'approved' for backward compatibility
@@ -506,7 +514,7 @@ export async function approveProposal(
 
     const newPersona: PersonaVersion = {
       version: nextVersion,
-      systemPrompt: proposal.proposedPrompt ?? newSystemPrompt,
+      systemPrompt: nextIdentity(proposal, basePersona),
       sourceInsightIds: Array.isArray(proposal.sourceInsightIds) ? [...proposal.sourceInsightIds] : [],
       approvedAt: now,
       parentVersion: proposal.baseVersion ?? store.activePersona ?? null,

@@ -248,7 +248,14 @@ test.describe("Stage 4: Persona Proposals & Versioning API", () => {
       expect(stateAfter.activePersona).toBe(newVersion);
       const activePersonaObj = stateAfter.personas.find((p: PersonaVersion) => p.version === newVersion);
       expect(activePersonaObj).toBeDefined();
-      expect(activePersonaObj.systemPrompt).toBe(targetProposal.proposedPrompt);
+      // 항목이 있는 제안은 기본 정체성(① 고정층)을 바꾸지 않고 style·notes만 바꾼다. 항목 없는 예전 제안만 proposedPrompt가 본문이 된다
+      if (Array.isArray(targetProposal.items) && targetProposal.items.length > 0) {
+        const base = stateBefore.personas.find((p: PersonaVersion) => p.version === targetProposal.baseVersion);
+        if (base) expect(activePersonaObj.systemPrompt).toBe(base.systemPrompt);
+        expect(activePersonaObj.systemPrompt).not.toContain("[고정 규칙");
+      } else {
+        expect(activePersonaObj.systemPrompt).toBe(targetProposal.proposedPrompt);
+      }
     });
 
     test("Persona revert restores previous persona and subsequent chat reflects rollback", async ({ request }) => {

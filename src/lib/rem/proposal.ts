@@ -24,7 +24,8 @@ export interface GenerateProposalOptions {
 
 export const PROPOSAL_3TIER_SYSTEM_PROMPT = `[시스템]
 너는 대화 상대의 "인격(스타일 및 메모)"을 점진적으로 발전시키는 세심한 편집자야.
-<현재 인격>의 3계층(고정 레이어, 4축 스타일 레이어, 관계 메모 레이어)과 낮 동안 얻은 <통찰>, <의미>를 바탕으로 인격 수정 제안을 JSON으로 작성해.
+<현재 인격>의 3계층(고정 레이어, 4축 스타일 레이어, 관계 메모 레이어)과 <별>(꿈을 거듭하며 쌓인 이 사람에 대한 해석 전체), <의미>를 바탕으로 인격 수정 제안을 JSON으로 작성해.
+별 전체를 함께 보고, 이 사람에게 맞는 말투와 대하는 태도가 무엇인지 판단해. 고정 레이어(정체성)는 바꾸지 않는다.
 
 규칙:
 1. 수정 제안은 반드시 최대 4개의 세부 항목(items)으로 구성한다.
@@ -38,7 +39,6 @@ export const PROPOSAL_3TIER_SYSTEM_PROMPT = `[시스템]
 9. 반드시 다음 JSON 형식으로만 답하라:
 {
   "summary": "...",
-  "proposedPrompt": "...",
   "items": [
     {
       "change": { "kind": "moveStyle", "axis": "warmth", "delta": 0.05 },
@@ -86,7 +86,7 @@ export function build3TierProposalPrompt(opts: {
   const insightsBlock =
     opts.insights.length > 0
       ? opts.insights.map((i) => `#${i.id}: ${i.content}`).join("\n")
-      : "(새로 발견된 통찰 없음)";
+      : "(아직 별 없음)";
 
   const meaningsBlock =
     opts.meanings && opts.meanings.length > 0
@@ -107,9 +107,9 @@ ${opts.currentPersona.systemPrompt}
 <사용 가능한 기억 노드 번호>
 ${availableNodeIds || "1, 2"}
 </사용 가능한 기억 노드 번호>
-<통찰>
+<별>
 ${insightsBlock}
-</통찰>${meaningsBlock}
+</별>${meaningsBlock}
 </자료>`;
 }
 
@@ -132,7 +132,7 @@ export async function generateProposal(
   });
 
   let rawSummary = "자는 동안 대화 방식을 다듬었습니다.";
-  let rawProposedPrompt = opts.currentPersona.systemPrompt;
+  const rawProposedPrompt = opts.currentPersona.systemPrompt;
   let rawItems: Record<string, unknown>[] = [];
 
   if (res && res.text) {
@@ -147,9 +147,8 @@ export async function generateProposal(
       if (parsed.summary && typeof parsed.summary === "string") {
         rawSummary = parsed.summary.trim();
       }
-      if (parsed.proposedPrompt && typeof parsed.proposedPrompt === "string") {
-        rawProposedPrompt = parsed.proposedPrompt.trim();
-      }
+      // 모델이 proposedPrompt(인격 본문 전체)를 보내도 받지 않는다. 기본 정체성(① 고정층)은 REM이 바꾸지 못한다
+      // (docs/persona-architecture.md 2·11절). 아래 미리보기는 서버가 항목을 적용해 직접 조립한다.
       if (Array.isArray(parsed.items)) {
         rawItems = parsed.items;
       }
@@ -213,7 +212,7 @@ export async function generateProposal(
     },
   }));
 
-  // If proposedPrompt was not customized by model, assemble simulated prompt
+  // 미리보기: 모든 항목을 승인했다고 칠 때의 조립 결과 (보여 주기용). 실제 새 버전은 승인한 항목만 반영한다 (persona/apply.ts)
   let finalProposedPrompt = rawProposedPrompt;
   if (finalProposedPrompt === opts.currentPersona.systemPrompt && validItems.length > 0) {
     // Simulate prompt with proposed changes applied

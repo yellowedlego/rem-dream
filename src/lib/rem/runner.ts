@@ -6,13 +6,26 @@ import { getMode } from "./registry.ts";
 import { createComparisonBefore } from "./compare.ts";
 import { generateProposal } from "./proposal.ts";
 import { loadAllReplays } from "./replay.ts";
+import { toDrafts } from "./stars.ts";
+import { dreamCursor, newNodesSince, persistStars, sessionStars } from "./session-stars.ts";
+import { identityOf } from "../persona/assemble.ts";
+import { formatStyleLines } from "../persona/style-lines.ts";
 import type {
   MemoryNode,
   PersonaChangeItem,
   PersonaProposal,
+  PersonaVersion,
   RemRun,
 } from "../types.ts";
 import type { RemContext } from "./types.ts";
+
+/** 꿈이 함께 보는 지금 인격의 태도: 기본 정체성 + 말투 수치 문장 + 태도 노트 */
+function attitudeOf(persona: PersonaVersion): string {
+  const lines = [identityOf(persona.systemPrompt)];
+  if (persona.style) lines.push(...formatStyleLines(persona.style));
+  for (const n of persona.notes ?? []) lines.push(`- ${n.text}`);
+  return lines.join("\n");
+}
 
 interface ActiveRunState {
   controller: AbortController;
@@ -73,11 +86,15 @@ export async function startRemRun(run: RemRun): Promise<void> {
       const sessionNodes = (initialStore.nodes || []).filter(
         (n) => n.sessionId === run.sessionId
       );
+      const activePersona = resolvePersona(initialStore, run.scope ?? sessionScope(run.sessionId));
 
-      // Max 12 nodes per specification
-      nodesToProcess = sessionNodes.slice(-12);
+      // 지금까지의 별 + 지난 잠 이후 새로 생긴 노드만 읽는다 (이미 별이 된 옛 노드는 다시 읽지 않는다)
+      const starsBefore = toDrafts(sessionStars(initialStore, run.sessionId));
+      const cursor = dreamCursor(initialStore, run.sessionId, sessionStars(initialStore, run.sessionId));
+      nodesToProcess = newNodesSince(initialStore, run.sessionId, cursor);
+      const newIds = new Set(nodesToProcess.map((n) => n.id));
       const sessionMeanings = (initialStore.meanings || []).filter(
-        (m) => m.sessionId === run.sessionId
+        (m) => m.sessionId === run.sessionId && m.nodeIds.some((id) => newIds.has(id))
       );
 
       const ctx: RemContext = {
@@ -85,6 +102,9 @@ export async function startRemRun(run: RemRun): Promise<void> {
         sessionId: run.sessionId,
         nodes: nodesToProcess,
         meanings: sessionMeanings,
+        stars: starsBefore,
+        validNodeIds: new Set(sessionNodes.map((n) => n.id)),
+        attitude: attitudeOf(activePersona),
         temperature: run.temperature,
         signal: controller.signal,
         shouldStop(): boolean {
@@ -149,8 +169,8 @@ export async function startRemRun(run: RemRun): Promise<void> {
         console.error("[rem/runner] createComparisonBefore error:", compErr);
       }
 
-      // 1. Execute mode logic outside updateStore
-      const insights = await mode.run(ctx);
+      // 1. 꿈: 별을 덧붙이고·고치고·새로 만들고·합친다 (updateStore 밖에서 모델 호출)
+      const starsAfter = await mode.run(ctx);
       await updateStore((s) => {
         const r = s.runs?.find((item) => item.id === run.id);
         if (r && r.status === "running") r.steps = stepsAt(modeSteps + 1);
@@ -167,40 +187,39 @@ export async function startRemRun(run: RemRun): Promise<void> {
         return;
       }
 
-      // 2. Generate 3-tier structured proposal outside updateStore
-      const activePersona = resolvePersona(initialStore, run.scope ?? sessionScope(run.sessionId));
+      // 2. 별을 저장하고 커서를 옮긴다 (다음 잠은 이 뒤의 노드만 읽는다)
+      const persisted = await updateStore((s) => {
+        const r = s.runs?.find((item) => item.id === run.id);
+        if (!r || r.status !== "running") return null;
+        const res = persistStars(s, {
+          sessionId: run.sessionId,
+          mode: run.mode,
+          before: starsBefore,
+          after: starsAfter,
+          readNodeIds: nodesToProcess.map((n) => n.id),
+        });
+        r.insightIds = res.touchedIds;
+        r.currentNodeIds = nodesToProcess.map((n) => n.id);
+        return res;
+      });
+      if (!persisted) return;
+
+      // 3. 별 전체를 보고 말투·태도 파트 수정 제안을 만든다 (updateStore 밖)
       const generatedProposal = await generateProposal({
         runId: run.id,
         sessionId: run.sessionId,
         scope: run.scope,
         currentPersona: activePersona,
-        insights,
+        insights: persisted.stars,
         meanings: sessionMeanings,
-        sessionNodes: nodesToProcess,
+        sessionNodes: sessionNodes.slice(-40),
       });
 
-      // 3. Atomically persist results
+      // 4. 제안 저장, 실행 끝
       await updateStore((s) => {
         const r = s.runs?.find((item) => item.id === run.id);
         if (!r) return;
         if (r.status === "stopped") return;
-
-        if (!Array.isArray(s.insights)) s.insights = [];
-        const nextInsightId =
-          (s.insights.reduce((max, i) => Math.max(max, i.id), 0) ?? 0) + 1;
-        const createdInsightIds: number[] = [];
-
-        insights.forEach((ins, idx) => {
-          const insId = nextInsightId + idx;
-          s.insights.push({
-            id: insId,
-            mode: run.mode,
-            sourceNodeIds: ins.sourceNodeIds,
-            content: ins.content,
-            createdAt: new Date().toISOString(),
-          });
-          createdInsightIds.push(insId);
-        });
 
         if (!Array.isArray(s.proposals)) s.proposals = [];
         const nextProposalId =
@@ -210,7 +229,7 @@ export async function startRemRun(run: RemRun): Promise<void> {
         const newProposal: PersonaProposal = {
           id: nextProposalId,
           ...generatedProposal,
-          sourceInsightIds: createdInsightIds,
+          sourceInsightIds: persisted.stars.map((i) => i.id),
           createdAt: now,
         };
         s.proposals.push(newProposal);
@@ -219,10 +238,8 @@ export async function startRemRun(run: RemRun): Promise<void> {
         r.finishedAt = now;
         r.error = null;
         r.steps = stepsAt(modeSteps + 2);
-        r.insightIds = createdInsightIds;
         r.proposalId = nextProposalId;
-        // Keep read node IDs populated for test assertions
-        r.currentNodeIds = Array.from(readNodeIds);
+        r.currentNodeIds = Array.from(new Set([...nodesToProcess.map((n) => n.id), ...readNodeIds]));
       });
     } catch (caught) {
       const err = caught as { message?: string; name?: string };

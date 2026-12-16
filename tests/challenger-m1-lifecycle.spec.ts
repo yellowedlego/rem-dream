@@ -173,7 +173,7 @@ test.describe("Challenger M1 Core: Lifecycle, Abort Signal, Concurrency Lock & N
   // 3. Node Cap Enforcement (<= 12 nodes when session has 20+ nodes)
   // =========================================================================
   test.describe("3. Node Cap Enforcement", () => {
-    test("processes exactly at most 12 nodes when session has 22 nodes (takes latest 12)", async ({ request }) => {
+    test("reads at most 12 new nodes per sleep, and the next sleep continues from where it stopped", async ({ request }) => {
       const sessionId = makeSessionId("node-cap-22");
       const totalNodes = 22;
 
@@ -187,22 +187,26 @@ test.describe("Challenger M1 Core: Lifecycle, Abort Signal, Concurrency Lock & N
       const storeBefore = await getRuntimeStore();
       const sessionNodes = storeBefore.nodes.filter((n) => n.sessionId === sessionId);
       expect(sessionNodes.length).toBe(totalNodes);
+      const ids = sessionNodes.map((n) => n.id).sort((a, b) => a - b);
 
-      const expectedNodeIds = sessionNodes.slice(-12).map((n) => n.id);
-
+      // 1st sleep: the oldest 12 not-yet-dreamed nodes
       const startRes = await request.post("/api/rem/start", {
         data: { sessionId, mode: "consolidate" },
       });
       expect(startRes.status()).toBe(202);
-      const { runId } = await startRes.json();
+      const firstRun = await waitForRunCompletion(request, (await startRes.json()).runId);
+      expect(firstRun.status).toBe("done");
+      expect(firstRun.currentNodeIds.length).toBe(12);
+      expect(firstRun.currentNodeIds).toEqual(ids.slice(0, 12));
 
-      const finalRun = await waitForRunCompletion(request, runId);
-      expect(finalRun.status).toBe("done");
-
-      // Verify node cap
-      expect(finalRun.currentNodeIds.length).toBe(12);
-      // Verify it processed the latest 12 nodes
-      expect(finalRun.currentNodeIds).toEqual(expectedNodeIds);
+      // 2nd sleep: only the remaining 10 (already-dreamed nodes are not re-read)
+      const secondRes = await request.post("/api/rem/start", {
+        data: { sessionId, mode: "consolidate" },
+      });
+      expect(secondRes.status()).toBe(202);
+      const secondRun = await waitForRunCompletion(request, (await secondRes.json()).runId);
+      expect(secondRun.status).toBe("done");
+      expect(secondRun.currentNodeIds).toEqual(ids.slice(12));
     });
   });
 

@@ -25,6 +25,8 @@ export interface CallModelOptions {
   purpose: ModelPurpose;
   runId?: string;
   model?: string;
+  /** 이번 시스템 프롬프트에 켜진 인격 노트 번호 (기록용) */
+  usedNoteIds?: number[];
 }
 
 export interface CallModelResult {
@@ -64,6 +66,14 @@ export function estimateTokens(text: string): number {
 
 /** 네트워크에서 막혔을 때 화면에 보여 줄 문장 (오류 원문의 이유 코드로 고른다) */
 export const NETWORK_MESSAGE = "인터넷에서 Gemini 서버에 닿지 못했어요. 이 컴퓨터의 네트워크(학교망·방화벽)가 막고 있을 수 있어요.";
+
+/** API 키가 틀렸거나 막혔을 때 보여 줄 문장 (다시 시도해도 낫지 않으므로 따로 안내) */
+export const API_KEY_MESSAGE = "Gemini API 키가 올바르지 않아요. 관리자가 .env.local의 GEMINI_API_KEY를 새 키로 바꾼 뒤 서버를 다시 켜야 해요.";
+
+/** 오류 원문이 API 키 문제(잘못된 키·권한 없음)인지 */
+function isApiKeyError(text: string): boolean {
+  return /API_KEY_INVALID|API key not valid|API_KEY_SERVICE_BLOCKED|PERMISSION_DENIED/i.test(text);
+}
 
 /** fetch가 서버에 닿기도 전에 실패한 이유 코드 (ENOTFOUND·ETIMEDOUT·인증서 오류 등). 아니면 null */
 export function networkCause(err: unknown): string | null {
@@ -184,6 +194,7 @@ export async function callModel(opts: CallModelOptions): Promise<CallModelResult
         outputTokens: callError ? null : outputTokens,
         ms: elapsedMs,
         error: callError,
+        ...(opts.usedNoteIds ? { usedNoteIds: opts.usedNoteIds } : {}),
       });
     } catch (logErr) {
       console.error("Failed to persist ModelCall record in store:", logErr);
@@ -192,7 +203,11 @@ export async function callModel(opts: CallModelOptions): Promise<CallModelResult
 
   if (callError) {
     throw new ModelCallError(
-      netCode ? `${NETWORK_MESSAGE} (${netCode})` : "모델 응답을 받지 못했어요. 잠시 뒤 다시 시도해 주세요.",
+      netCode
+        ? `${NETWORK_MESSAGE} (${netCode})`
+        : isApiKeyError(callError)
+          ? API_KEY_MESSAGE
+          : "모델 응답을 받지 못했어요. 잠시 뒤 다시 시도해 주세요.",
       callError,
     );
   }

@@ -14,6 +14,20 @@ export interface AssembledPersona {
   usedNoteIds: number[];
 }
 
+/**
+ * 인격 버전의 systemPrompt에서 기본 정체성(① 고정층의 [인격] 본문)만 꺼낸다.
+ * 예전 승인 코드가 조립이 끝난 프롬프트(고정 규칙·말투·참고사항 포함)를 systemPrompt로 저장한 적이 있어서,
+ * 그런 버전을 다시 조립해도 규칙·노트가 두 번 붙지 않게 한다. 깨끗한 본문은 그대로 돌려준다.
+ */
+export function identityOf(systemPrompt: string): string {
+  if (!systemPrompt.startsWith(SAFETY_RULES)) return systemPrompt;
+  const start = systemPrompt.indexOf("[인격]\n");
+  if (start === -1) return systemPrompt;
+  const body = systemPrompt.slice(start + "[인격]\n".length);
+  const end = body.indexOf("\n\n[");
+  return (end === -1 ? body : body.slice(0, end)).trim();
+}
+
 export function selectPersonaNotes(
   notes?: PersonaNote[],
   recentUserMessages: string[] = [],
@@ -51,7 +65,8 @@ export function selectPersonaNotes(
 }
 
 export function assemblePersonaPrompt(opts: AssembleOptions): AssembledPersona {
-  const { persona, recentUserMessages = [], currentMessage = "" } = opts;
+  const { recentUserMessages = [], currentMessage = "" } = opts;
+  const persona = { ...opts.persona, systemPrompt: identityOf(opts.persona.systemPrompt) };
   const isNeutralStyle =
     !persona.style ||
     (persona.style.warmth === 0.5 &&

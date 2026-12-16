@@ -83,11 +83,13 @@ export async function POST(req: Request) {
     .map((n) => n.user);
 
   let systemInstruction: string;
+  let usedNoteIds: number[];
   let chatPurpose: "chat" | "school-chat" = "chat";
 
   if (isSchoolMode) {
     const schoolRes = await assembleSchoolPrompt(hasText ? message : "", recentUserMessages);
     systemInstruction = schoolRes.systemPrompt;
+    usedNoteIds = schoolRes.usedNoteIds;
     chatPurpose = "school-chat";
   } else {
     const activePersona = resolvePersona(store, sessionScope(sessionId));
@@ -97,6 +99,7 @@ export async function POST(req: Request) {
       currentMessage: hasText ? message : "",
     });
     systemInstruction = assembled.systemPrompt;
+    usedNoteIds = assembled.usedNoteIds;
   }
 
   // 7. 같은 세션의 최근 대화를 기록으로 넣어 앞의 이야기를 기억하게 한다
@@ -120,6 +123,7 @@ export async function POST(req: Request) {
       history,
       temperature: 0.8,
       purpose: chatPurpose,
+      usedNoteIds,
       ...(typeof body.model === "string" && body.model.trim() ? { model: body.model.trim() } : {}),
     });
     modelResponseText = modelRes.text;
