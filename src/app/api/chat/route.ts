@@ -5,6 +5,8 @@ import { callModel, ModelCallError, type ChatTurn } from "@/lib/model/client";
 import { buildChatSystemPrompt } from "@/lib/prompts/safety";
 import { assemblePersonaPrompt } from "@/lib/persona/assemble";
 import { withConversationFlow } from "@/lib/prompts/flow";
+import { withStars } from "@/lib/prompts/stars";
+import { sessionStars } from "@/lib/rem/session-stars";
 import { assembleSchoolPrompt } from "@/lib/school/chat";
 import { PHOTO_ONLY_TEXT, checkImages } from "@/lib/images";
 import { deleteImages, saveImages } from "@/lib/uploads";
@@ -99,7 +101,8 @@ export async function POST(req: Request) {
       recentUserMessages,
       currentMessage: hasText ? message : "",
     });
-    systemInstruction = assembled.systemPrompt;
+    // 꿈에서 쌓인 별(I1, I2…)도 직접 참고하게: 승인된 노트와 별개로, 꿈이 끝나자마자 반영된다
+    systemInstruction = withStars(assembled.systemPrompt, sessionStars(store, sessionId));
     usedNoteIds = assembled.usedNoteIds;
   }
 
