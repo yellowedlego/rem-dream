@@ -126,9 +126,18 @@ test("꿈: 새 노드와 이어진 이야기 의미가 있으면 함께 보여 �
   assert.deepEqual(marked.meanings, [[7]]);
 });
 
-test("꿈: 새 노드도 별도 합쳐 2개가 안 되면 멈춘다", async () => {
-  const { ctx } = makeCtx({ nodes: [node(1, "하나")], answer: () => ops([]) });
-  await assert.rejects(() => dreamMode.run(ctx), /최소 2개 이상의 의미/);
+test("꿈: 새 노드가 하나뿐이어도 꾼다 (잠들기 버튼이 하나라서)", async () => {
+  const { ctx, prompts } = makeCtx({
+    nodes: [node(1, "오늘 피곤해")],
+    answer: () => ops([{ op: "new", content: "피곤한 날에는 말수가 줄어든다", nodeIds: [1] }]),
+  });
+  assert.equal((await dreamMode.run(ctx)).length, 1);
+  assert.equal(prompts.length, 1);
+});
+
+test("꿈: 새 기억이 없고 다시 비춰 볼 별도 하나뿐이면 멈춘다", async () => {
+  const { ctx } = makeCtx({ stars: toDrafts([star(1, "운동을 좋아한다", [1])]), validNodeIds: new Set([1]), answer: () => ops([]) });
+  await assert.rejects(() => dreamMode.run(ctx), /새 기억이 없어요/);
 });
 
 test("꿈: 새 노드가 없으면 별끼리만 다시 비춰 본다 (옛 노드는 여전히 안 읽음)", async () => {

@@ -1,11 +1,12 @@
 "use client";
 
-// 의미성 하늘: 가운데 북극성(대화하는 AI) 주위로 모든 의미(별)가 우주에 떠 있듯 천천히 공전한다.
-// 노드 수·의미 수·관람객 수는 몇 초마다 다시 세어 올라간다.
+// 별자리 하늘: 가운데 북극성(대화하는 AI) 주위로 모든 별이 우주에 떠 있듯 천천히 공전한다.
+// 별 = 꿈에서 생긴 통찰(I1, I2, I3…): 대화 기억을 묶어 해석한 것. 꿈이 새 별을 만들거나 별을 고치면 빛나며 나타난다.
+// 노드 수·별 수·관람객 수는 몇 초마다 다시 세어 올라간다.
 // 대기 화면처럼 주기적으로(또는 북극성을 누르면): 별들이 45도 기운 원으로 모여 돌다가, 원이 납작해져 한 줄이 되고,
 // 북극성 가운데로 빨려 들어간다. 북극성은 관성으로 흔들리고, 가장 최근 대화 한 쌍이 말풍선으로 떠오른다.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Meaning, MemoryNode } from "@/lib/types";
+import type { Insight, MemoryNode } from "@/lib/types";
 import { api } from "./api";
 import { byTime } from "./MoonPlane";
 import {
@@ -32,16 +33,40 @@ const FIRST_PLAY_MS = 9_000;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/** 하늘에 그릴 별 하나 (통찰에서) */
+interface Star {
+  id: number;
+  sessionId: string;
+  content: string;
+  nodeIds: number[];
+  createdAt: string;
+  /** 고쳐질 때마다 바뀐다: 바뀌면 다시 빛난다 */
+  stamp: string;
+}
+
+/** 통찰 → 별. 예전 기록처럼 sessionId가 없으면 근거 노드의 세션으로 */
+export function toStars(insights: Insight[], nodes: MemoryNode[]): Star[] {
+  const sessionOf = new Map(nodes.map((n) => [n.id, n.sessionId]));
+  return insights.map((i) => ({
+    id: i.id,
+    sessionId: i.sessionId ?? i.sourceNodeIds.map((id) => sessionOf.get(id)).find(Boolean) ?? "?",
+    content: i.content,
+    nodeIds: i.sourceNodeIds,
+    createdAt: i.createdAt,
+    stamp: `${i.revision ?? 0}:${i.updatedAt ?? i.createdAt}`,
+  }));
+}
+
 export default function MeaningSky() {
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [nodes, setNodes] = useState<MemoryNode[]>([]);
-  const [meanings, setMeanings] = useState<Meaning[]>([]);
-  const [hover, setHover] = useState<Meaning | null>(null);
+  const [stars, setStars] = useState<Star[]>([]);
+  const [hover, setHover] = useState<Star | null>(null);
   const [playing, setPlaying] = useState(false);
   const [talk, setTalk] = useState<MemoryNode | null>(null);
   const [born, setBorn] = useState<Set<number>>(new Set());
-  const known = useRef<Set<number> | null>(null);
+  const known = useRef<Map<number, string> | null>(null);
 
   // 크기
   useEffect(() => {
@@ -52,20 +77,21 @@ export default function MeaningSky() {
     return () => ro.disconnect();
   }, []);
 
-  // 몇 초마다 다시 센다. 새로 생긴 의미는 태어나는 빛으로
+  // 몇 초마다 다시 센다. 새로 생긴 별이나 꿈이 고친 별은 태어나는 빛으로
   useEffect(() => {
     let alive = true;
     const tick = async () => {
       try {
         const s = await api.sky();
         if (!alive) return;
+        const next = toStars(s.insights, s.nodes);
         if (known.current) {
-          const fresh = s.meanings.filter((m) => !known.current!.has(m.id)).map((m) => m.id);
+          const fresh = next.filter((m) => known.current!.get(m.id) !== m.stamp).map((m) => m.id);
           if (fresh.length) setBorn(new Set(fresh));
         }
-        known.current = new Set(s.meanings.map((m) => m.id));
+        known.current = new Map(next.map((m) => [m.id, m.stamp]));
         setNodes(s.nodes);
-        setMeanings(s.meanings);
+        setStars(next);
       } catch {
         /* 다음 차례에 다시 */
       }
@@ -79,11 +105,11 @@ export default function MeaningSky() {
   }, []);
 
   const unit = Math.min(size.w, size.h);
-  const slots = useMemo(() => orbitSlots(meanings, unit * 0.17, unit * 0.46), [meanings, unit]);
+  const slots = useMemo(() => orbitSlots(stars, unit * 0.17, unit * 0.46), [stars, unit]);
   const bg = useMemo(() => (size.w ? domeStars(Math.round((size.w * size.h) / 9000), size.w, size.h * 2, 23) : []), [size]);
-  const sessions = useMemo(() => new Set([...nodes.map((n) => n.sessionId), ...meanings.map((m) => m.sessionId)]).size, [nodes, meanings]);
+  const sessions = useMemo(() => new Set([...nodes.map((n) => n.sessionId), ...stars.map((m) => m.sessionId)]).size, [nodes, stars]);
   const latest = useMemo(() => [...nodes].sort(byTime).at(-1) ?? null, [nodes]);
-  const links = useMemo(() => netLinks(meanings), [meanings]);
+  const links = useMemo(() => netLinks(stars), [stars]);
   const linkRefs = useRef(new Map<string, SVGLineElement>());
 
   // ── 움직임: rAF가 transform만 바꾼다 (React는 다시 그리지 않는다) ──
@@ -129,6 +155,11 @@ export default function MeaningSky() {
       const p = play.current;
       if (!p) c.orbit += dt; // 연출 중에는 공전 시계를 멈춘다 (돌아올 집이 그대로이게)
       const { slots: list, unit: u } = live.current;
+      if (!u) {
+        // 크기를 재기 전 첫 장면: 그릴 자리가 없다 (0으로 나누면 NaN)
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       const t = p ? (now - p.start) / 1000 : 0;
       const R = u * 0.3;
 
@@ -239,10 +270,12 @@ export default function MeaningSky() {
     try {
       for (let i = 0; i < 3; i++) await api.demo(`demo-${Date.now().toString(36)}${i}`);
       const s = await api.sky();
-      known.current = new Set(s.meanings.map((m) => m.id));
+      const next = toStars(s.insights, s.nodes);
+      const before = known.current;
+      known.current = new Map(next.map((m) => [m.id, m.stamp]));
       setNodes(s.nodes);
-      setMeanings(s.meanings);
-      setBorn(new Set(s.meanings.map((m) => m.id)));
+      setStars(next);
+      setBorn(new Set(next.filter((m) => before?.get(m.id) !== m.stamp).map((m) => m.id)));
     } catch {
       /* 서버가 안 닿으면 아무 일도 없다 */
     }
@@ -250,7 +283,7 @@ export default function MeaningSky() {
 
   const cx = size.w / 2;
   const cy = size.h / 2;
-  const sizeOf = (m: Meaning) => 2.2 + Math.sqrt(m.nodeIds.length) * 1.5;
+  const sizeOf = (m: Star) => 2.2 + Math.sqrt(m.nodeIds.length) * 1.5;
 
   return (
     <div ref={boxRef} className={styles.sky} data-playing={playing ? "" : undefined}>
@@ -260,8 +293,8 @@ export default function MeaningSky() {
           <dd key={nodes.length}>{nodes.length}</dd>
         </div>
         <div>
-          <dt>의미(별)</dt>
-          <dd key={meanings.length}>{meanings.length}</dd>
+          <dt>별</dt>
+          <dd key={stars.length}>{stars.length}</dd>
         </div>
         <div>
           <dt>관람객</dt>
@@ -270,7 +303,7 @@ export default function MeaningSky() {
       </dl>
 
       {size.w > 0 && (
-        <svg className={styles.svg} width={size.w} height={size.h} role="img" aria-label={`의미 ${meanings.length}개가 북극성 주위를 도는 하늘`}>
+        <svg className={styles.svg} width={size.w} height={size.h} role="img" aria-label={`별 ${stars.length}개가 북극성 주위를 도는 하늘`}>
           {bg.map((s, i) => (
             <circle key={i} className={styles.bgStar} cx={s.x} cy={s.y / 2} r={s.r * 0.8} style={{ animationDelay: `${(i * 0.53) % 5}s` }} />
           ))}
@@ -297,7 +330,7 @@ export default function MeaningSky() {
             ))}
 
             {slots.map((s) => {
-              const m =meanings.find((x) => x.id === s.id)!;
+              const m =stars.find((x) => x.id === s.id)!;
               return (
                 <g
                   key={s.id}
@@ -307,14 +340,14 @@ export default function MeaningSky() {
                   }}
                   className={styles.star}
                   data-born={born.has(s.id) ? "" : undefined}
-                  data-meaning={s.id}
+                  data-star={s.id}
                   onPointerEnter={() => setHover(m)}
                   onPointerLeave={() => setHover((h) => (h?.id === m.id ? null : h))}
                 >
                   <circle className={styles.halo} r={sizeOf(m) * 3.2} />
                   <circle className={styles.core} r={sizeOf(m)} />
                   <text y={sizeOf(m) + 13} textAnchor="middle">
-                    {clip(m.title, 10)}
+                    I{m.id}
                   </text>
                   {m.nodeIds.length > 1 && (
                     <text className={styles.count} x={sizeOf(m) + 4} y={-sizeOf(m) - 2}>
@@ -331,7 +364,7 @@ export default function MeaningSky() {
               className={styles.polaris}
               role="button"
               tabIndex={0}
-              aria-label="북극성: 누르면 의미들이 모여요"
+              aria-label="북극성: 누르면 별들이 모여요"
               onClick={startConverge}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -352,8 +385,8 @@ export default function MeaningSky() {
 
       {hover && !playing && (
         <div className={styles.tip} role="tooltip">
-          <b>{hover.title}</b>
-          <p>{hover.essence}</p>
+          <b>별 I{hover.id}</b>
+          <p>{hover.content}</p>
           <span>근거 기억 {hover.nodeIds.length}개</span>
         </div>
       )}
@@ -365,16 +398,16 @@ export default function MeaningSky() {
         </div>
       )}
 
-      {meanings.length === 0 && (
+      {stars.length === 0 && (
         <div className={styles.empty}>
-          <p>아직 의미가 없어요. 대화하거나 이야기를 넣으면 별이 하나씩 떠올라요.</p>
+          <p>아직 별이 없어요. 대화하거나 이야기를 넣고 잠들면, 꿈에서 별이 하나씩 떠올라요.</p>
           <p className={styles.emptyHint}>모델이 안 닿는 컴퓨터라면 예시로 먼저 볼 수 있어요.</p>
           <button type="button" onClick={() => void addExample()}>
             예시 별 채우기
           </button>
         </div>
       )}
-      <p className={styles.caption}>가운데 북극성은 대화하는 AI예요. 별 하나는 관람객의 이야기에서 뽑은 의미 하나, 숫자는 근거가 된 기억 수예요.</p>
+      <p className={styles.caption}>가운데 북극성은 대화하는 AI예요. 별 하나는 꿈에서 기억들을 묶어 이해한 것 하나(I1, I2…), 숫자는 근거가 된 기억 수예요.</p>
     </div>
   );
 }

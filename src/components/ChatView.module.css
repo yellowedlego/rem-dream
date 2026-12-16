@@ -212,6 +212,12 @@
   clip-path: polygon(0 0, 100% 0, 100% 100%, 12px 100%, 0 calc(100% - 12px));
 }
 
+.aiThinkingRow {
+  align-self: flex-start;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
 .thinking {
   display: flex;
   gap: 6px;

@@ -17,8 +17,8 @@ export const dreamMode: RemMode = {
   defaultTemperature: 1.2,
   async run(ctx: RemContext): Promise<StarDraft[]> {
     let stars = ctx.stars;
-    if (ctx.nodes.length + stars.length < 2) {
-      throw new Error("최소 2개 이상의 의미(또는 대화 기억)가 필요합니다.");
+    if (ctx.nodes.length === 0 && stars.length < 2) {
+      throw new Error("지난 잠 이후 새 기억이 없어요. 이야기를 조금 더 나눈 뒤 잠들어 주세요.");
     }
 
     // 장면 나누기: 새 노드가 많으면 DREAM_SCENE_NODES개씩. 앞 장면에서 생긴 별을 다음 장면이 이어 본다

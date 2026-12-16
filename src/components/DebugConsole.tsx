@@ -116,10 +116,6 @@ export default function DebugConsole() {
         <span className={styles.sub}>API · data/runtime/store.json</span>
         <div className={styles.controls}>
           {/* REM 조작은 3단계(REM)부터 동작한다 */}
-          <select disabled aria-label="REM 모드">
-            <option>모드 1 · 정리</option>
-            <option>모드 2 · 꿈</option>
-          </select>
           <button type="button" disabled>
             REM 시작
           </button>

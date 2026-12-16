@@ -4,6 +4,7 @@ import { resolvePersona, sessionScope } from "@/lib/persona";
 import { callModel, ModelCallError, type ChatTurn } from "@/lib/model/client";
 import { buildChatSystemPrompt } from "@/lib/prompts/safety";
 import { assemblePersonaPrompt } from "@/lib/persona/assemble";
+import { withConversationFlow } from "@/lib/prompts/flow";
 import { assembleSchoolPrompt } from "@/lib/school/chat";
 import { PHOTO_ONLY_TEXT, checkImages } from "@/lib/images";
 import { deleteImages, saveImages } from "@/lib/uploads";
@@ -101,6 +102,14 @@ export async function POST(req: Request) {
     systemInstruction = assembled.systemPrompt;
     usedNoteIds = assembled.usedNoteIds;
   }
+
+  // 6-1. 대화 흐름: 맞장구로 끝내지 않고, 한 이야기가 길어지면 다른 일도 물어보게 (인격과 별개 층)
+  const flowTurns = store.nodes
+    .filter((n) => n.sessionId === sessionId)
+    .sort((a, b) => a.order - b.order)
+    .slice(-HISTORY_NODES)
+    .map((n) => ({ user: n.user, ai: n.ai }));
+  systemInstruction = withConversationFlow(systemInstruction, flowTurns, hasText ? message : "");
 
   // 7. 같은 세션의 최근 대화를 기록으로 넣어 앞의 이야기를 기억하게 한다
   const history: ChatTurn[] = store.nodes

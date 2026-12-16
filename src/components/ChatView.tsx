@@ -10,6 +10,7 @@ import Link from "next/link";
 import AppNav from "./AppNav";
 import MicButton from "./MicButton";
 import SleepPanel from "./SleepPanel";
+import PolarisMark from "./PolarisMark";
 import { MAX_IMAGES, PHOTO_ONLY_TEXT } from "@/lib/images";
 import { MoonPlaneBeams, MoonPlaneTrack, chargeLit, useMoonPlane, type Birth } from "./MoonPlane";
 import { hasFiles, imageFilesOf, prepareImage, revokeAttachment, type Attachment } from "./imageFiles";
@@ -475,11 +476,15 @@ export default function ChatView() {
                     </div>
                   )}
                   {!(pendingImages.length > 0 && pending === PHOTO_ONLY_TEXT) && <p className={styles.user}>{pending}</p>}
-                  <p className={`${styles.ai} ${styles.thinking}`} aria-label="답을 만드는 중">
-                    <span />
-                    <span />
-                    <span />
-                  </p>
+                  {/* 답을 만드는 동안: 말풍선 왼쪽에서 북극성(우리 AI)이 생각하는 동작을 한다 */}
+                  <div className={styles.aiThinkingRow}>
+                    <PolarisMark size={40} thinking />
+                    <p className={`${styles.ai} ${styles.thinking}`} aria-label="답을 만드는 중">
+                      <span />
+                      <span />
+                      <span />
+                    </p>
+                  </div>
                 </article>
               )}
               <div ref={endRef} />
